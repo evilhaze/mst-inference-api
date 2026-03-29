@@ -1,0 +1,21 @@
+# Dockerfile для запуска тестов в CI и через docker-compose --profile test
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-dev.txt .
+RUN pip install --no-cache-dir -r requirements-dev.txt
+
+COPY src/ ./src/
+COPY tests/ ./tests/
+COPY pyproject.toml ./
+
+# Non-root user в тестах тоже
+RUN useradd --uid 1001 --no-create-home testuser
+USER testuser
+
+CMD ["pytest", "tests/", "-v", "--tb=short"]

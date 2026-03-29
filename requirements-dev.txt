@@ -1,0 +1,24 @@
+# =============================================================================
+# Dev / CI зависимости — НЕ попадают в production образ
+# =============================================================================
+-r requirements.txt
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+pytest-cov==6.0.0
+pytest-xdist==3.6.1          # Параллельный запуск тестов
+fakeredis==2.26.2             # In-memory Redis для тестов
+httpx==0.28.1                 # Async test client для FastAPI
+
+# Linting / formatting
+ruff==0.8.4                   # Быстрый линтер (заменяет flake8 + isort + pyupgrade)
+mypy==1.13.0                  # Static type checking
+types-redis==4.6.0.20241004
+
+# Security scanning
+bandit==1.8.0                 # SAST: поиск уязвимостей в коде
+pip-audit==2.7.3              # Уязвимости в зависимостях
+
+# Pre-commit
+pre-commit==4.0.1

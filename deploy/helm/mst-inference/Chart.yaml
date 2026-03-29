@@ -1,0 +1,12 @@
+apiVersion: v2
+name: mst-inference
+description: MST Inference API — real-time CTR prediction with Redis caching
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - ml
+  - inference
+  - ctr
+maintainers:
+  - name: MST Team

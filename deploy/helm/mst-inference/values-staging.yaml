@@ -1,0 +1,32 @@
+replicaCount: 1
+
+image:
+  tag: "staging"
+
+app:
+  workers: 2
+  logLevel: debug
+  debug: true
+
+redis:
+  url: "redis://redis-staging:6379/0"
+
+cache:
+  ttlSeconds: 60
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  enabled: false
+
+ingress:
+  enabled: true
+  host: mst-inference.staging.internal
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"

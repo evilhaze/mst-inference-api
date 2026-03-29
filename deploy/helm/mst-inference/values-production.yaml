@@ -1,0 +1,56 @@
+replicaCount: 3
+
+image:
+  tag: "1.0.0"
+  pullPolicy: Always
+
+app:
+  workers: 4
+  logLevel: warning
+  debug: false
+
+redis:
+  url: "redis://redis-prod:6379/0"
+
+cache:
+  ttlSeconds: 300
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 65
+  targetMemoryUtilizationPercentage: 75
+
+ingress:
+  enabled: true
+  className: nginx
+  host: mst-inference.prod.internal
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+  tls:
+    - secretName: mst-inference-tls
+      hosts:
+        - mst-inference.prod.internal
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - mst-inference
+          topologyKey: kubernetes.io/hostname

@@ -1,0 +1,36 @@
+# =============================================================================
+# MST Inference API — Python dependencies
+# Версии пинированы для reproducible builds.
+# Обновлять через: pip-compile requirements.in
+# =============================================================================
+
+# Web framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+gunicorn==23.0.0
+
+# HTTP клиент (нагрузочный тест)
+aiohttp==3.11.10
+
+# Cache
+redis==5.2.1
+
+# Data / ML
+numpy==2.1.3
+onnxruntime==1.20.1          # CPU inference (замените на onnxruntime-gpu для GPU)
+
+# Observability
+prometheus-fastapi-instrumentator==7.0.0
+opentelemetry-sdk==1.29.0
+opentelemetry-instrumentation-fastapi==0.50b0
+
+# Security
+python-jose[cryptography]==3.3.0  # JWT validation
+slowapi==0.1.9                     # Rate limiting
+
+# Config
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+
+# Testing (только для dev/CI, не попадают в prod образ через requirements-dev.txt)
+# Вынесены в requirements-dev.txt

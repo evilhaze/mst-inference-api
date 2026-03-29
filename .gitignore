@@ -1,0 +1,58 @@
+# =============================================================================
+# .gitignore — MST Inference API
+# =============================================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets — НИКОГДА не коммитить
+.env
+.env.local
+.env.production
+*.key
+*.pem
+*.p12
+secrets/
+
+# Models — большие бинарники, хранить в S3/MLflow
+models/*.onnx
+models/*.pkl
+models/*.bin
+!models/.gitkeep
+
+# Docker
+.docker/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Pre-commit
+.secrets.baseline

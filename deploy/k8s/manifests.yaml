@@ -1,0 +1,319 @@
+# =============================================================================
+# Kubernetes manifests — MST Inference API (Production)
+# =============================================================================
+# Применение:
+#   kubectl apply -f deploy/k8s/ -n inference
+#
+# Порядок применения:
+#   1. namespace.yaml
+#   2. configmap.yaml
+#   3. secret.yaml (создаётся вручную / через Vault)
+#   4. deployment.yaml
+#   5. service.yaml
+#   6. hpa.yaml
+#   7. ingress.yaml
+# =============================================================================
+
+---
+# ── Namespace ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inference
+  labels:
+    app.kubernetes.io/managed-by: kubectl
+    istio-injection: enabled    # Автоматический Istio sidecar (mTLS)
+
+---
+# ── ConfigMap ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mst-inference-config
+  namespace: inference
+data:
+  LOG_LEVEL: "info"
+  WORKERS: "4"
+  CACHE_TTL_SECONDS: "300"
+  DEBUG: "false"
+  CORS_ORIGINS: "https://dashboard.mst.internal"
+
+---
+# ── Deployment ────────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mst-inference
+  namespace: inference
+  labels:
+    app: mst-inference
+    version: v1
+  annotations:
+    deployment.kubernetes.io/revision: "1"
+spec:
+  replicas: 2             # Минимум 2 для HA; HPA масштабирует до 10
+  selector:
+    matchLabels:
+      app: mst-inference
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1         # Поднимаем 1 новый перед удалением старого
+      maxUnavailable: 0   # Zero-downtime deploy
+  template:
+    metadata:
+      labels:
+        app: mst-inference
+        version: v1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: mst-inference-sa
+
+      # Security context на уровне Pod
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Топологическое распределение — реплики в разных зонах
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: mst-inference
+
+      containers:
+        - name: api
+          image: ghcr.io/your-org/mst-inference-api:latest
+          imagePullPolicy: Always
+
+          ports:
+            - containerPort: 8000
+              name: http
+
+          envFrom:
+            - configMapRef:
+                name: mst-inference-config
+
+          env:
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: mst-inference-secrets
+                  key: redis-url
+            - name: ALLOWED_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: mst-inference-secrets
+                  key: api-keys
+
+          # Security context на уровне контейнера
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          # Ресурсы — request/limit ratio 1:2 для burst
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+
+          # Liveness: перезапуск если процесс завис
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # Readiness: убираем из балансировки при деградации
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+
+          # Startup: даём время на загрузку модели (до 2 минут)
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            failureThreshold: 24
+            periodSeconds: 5
+
+          volumeMounts:
+            - name: models
+              mountPath: /app/models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp    # readOnlyRootFilesystem требует явного tmp
+
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: mst-models-pvc
+        - name: tmp
+          emptyDir: {}
+
+      # Graceful shutdown
+      terminationGracePeriodSeconds: 30
+
+---
+# ── Service ───────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: mst-inference
+  namespace: inference
+  labels:
+    app: mst-inference
+spec:
+  selector:
+    app: mst-inference
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+  type: ClusterIP    # Внешний доступ только через Ingress
+
+---
+# ── ServiceAccount (минимальные права) ───────────────────────────────────────
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mst-inference-sa
+  namespace: inference
+automountServiceAccountToken: false   # Не монтируем токен если не нужен
+
+---
+# ── HorizontalPodAutoscaler ───────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mst-inference-hpa
+  namespace: inference
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: mst-inference
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60    # Масштабируем при CPU > 60%
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60      # Не скейлим вверх быстрее чем раз в минуту
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300     # Ждём 5 минут перед scale down
+
+---
+# ── PodDisruptionBudget ───────────────────────────────────────────────────────
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mst-inference-pdb
+  namespace: inference
+spec:
+  minAvailable: 1     # Всегда минимум 1 реплика при дрейне ноды
+  selector:
+    matchLabels:
+      app: mst-inference
+
+---
+# ── Ingress ───────────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mst-inference-ingress
+  namespace: inference
+  annotations:
+    nginx.ingress.kubernetes.io/rate-limit: "1000"           # 1000 RPS per IP
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.mst.internal
+      secretName: mst-tls-cert
+  rules:
+    - host: api.mst.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: mst-inference
+                port:
+                  number: 80
+
+---
+# ── NetworkPolicy (Zero-trust networking) ────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mst-inference-netpol
+  namespace: inference
+spec:
+  podSelector:
+    matchLabels:
+      app: mst-inference
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: redis
+      ports:
+        - port: 6379
+    - to:   # DNS
+        - namespaceSelector: {}
+      ports:
+        - port: 53
+          protocol: UDP

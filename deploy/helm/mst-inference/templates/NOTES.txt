@@ -1,0 +1,31 @@
+MST Inference API has been deployed.
+
+1. Get the application URL:
+{{- if .Values.ingress.enabled }}
+  http{{ if (and .Values.ingress.tls (gt (len .Values.ingress.tls) 0)) }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else if eq .Values.service.type "NodePort" }}
+  export NODE_PORT=$(kubectl get -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "mst-inference.fullname" . }})
+  export NODE_IP=$(kubectl get nodes -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo http://$NODE_IP:$NODE_PORT
+{{- else if eq .Values.service.type "LoadBalancer" }}
+  export SERVICE_IP=$(kubectl get svc {{ include "mst-inference.fullname" . }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+  echo http://$SERVICE_IP:{{ .Values.service.port }}
+{{- else }}
+  kubectl port-forward svc/{{ include "mst-inference.fullname" . }} 8000:{{ .Values.service.port }}
+  echo http://localhost:8000
+{{- end }}
+
+2. Check health:
+  curl http://localhost:8000/health
+
+3. Make a prediction:
+  curl -X POST http://localhost:8000/predict \
+    -H "Content-Type: application/json" \
+    -H "X-API-Key: YOUR_KEY" \
+    -d '{"campaign_id":"camp_0001","geo_id":"MSK","device_type":"mobile","hour_of_day":14,"day_of_week":2,"user_ctr_7d":0.042,"bid_price":1.25}'
+
+4. Prometheus metrics:
+  curl http://localhost:8000/metrics
+
+5. Swagger UI (if debug enabled):
+  http://localhost:8000/docs

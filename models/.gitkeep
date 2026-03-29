@@ -1,0 +1,3 @@
+# Папка для ONNX моделей.
+# Сами модели в .gitignore — скачиваются из MLflow/S3 в CI/CD.
+# Пример: mlflow artifacts download --run-id <id> --dst-path models/

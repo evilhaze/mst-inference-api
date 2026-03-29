@@ -1,0 +1,153 @@
+# =============================================================================
+# MST Inference API — Docker Compose
+# =============================================================================
+# Профили:
+#   docker compose up                     # api + redis (dev)
+#   docker compose --profile monitoring up  # + prometheus + grafana
+#   docker compose --profile test up        # запуск тестов в контейнере
+#
+# Переменные: копируй .env.example → .env и заполни
+# =============================================================================
+
+services:
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.4-alpine
+    container_name: mst-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save 60 1000
+      --loglevel warning
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - mst-net
+
+  # ── Inference API ──────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: mst-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      WORKERS: "4"
+      LOG_LEVEL: info
+      DEBUG: "false"
+    ports:
+      - "${PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    volumes:
+      - ./models:/app/models:ro    # ONNX модели (read-only)
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+        reservations:
+          memory: 512M
+    networks:
+      - mst-net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ── Тесты (отдельный профиль) ──────────────────────────────────────────────
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: mst-tests
+    env_file:
+      - .env.test
+    environment:
+      REDIS_URL: redis://redis:6379/1    # БД 1, чтобы не затирать dev данные
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./htmlcov:/app/htmlcov          # Coverage report наружу
+    networks:
+      - mst-net
+    command: >
+      pytest tests/
+      --cov=src
+      --cov-report=html:htmlcov
+      --cov-report=term-missing
+      --cov-fail-under=80
+      -v
+      --tb=short
+
+  # ── Prometheus (мониторинг, профиль monitoring) ────────────────────────────
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v2.55.1
+    container_name: mst-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    networks:
+      - mst-net
+
+  # ── Grafana (мониторинг, профиль monitoring) ───────────────────────────────
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:11.4.0
+    container_name: mst-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-changeme}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./deploy/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    depends_on:
+      - prometheus
+    networks:
+      - mst-net
+
+# ── Volumes ────────────────────────────────────────────────────────────────────
+volumes:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+# ── Networks ───────────────────────────────────────────────────────────────────
+networks:
+  mst-net:
+    driver: bridge
