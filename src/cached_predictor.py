@@ -21,7 +21,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import redis as redis_lib
 
@@ -215,7 +215,7 @@ class CachedPredictor:
         digest = hashlib.md5(serialized.encode(), usedforsecurity=False).hexdigest()
         return f"{self.key_prefix}:{digest}"
 
-    def _cache_get(self, key: str) -> Optional[dict]:
+    def _cache_get(self, key: str) -> dict | None:
         """Читает из Redis. Возвращает None при любой ошибке (graceful degradation)."""
         try:
             raw = self.redis.get(key)
@@ -294,8 +294,8 @@ def create_app(predictor: CachedPredictor):
     try:
         from fastapi import FastAPI, HTTPException, Request
         from fastapi.responses import JSONResponse
-    except ImportError:
-        raise ImportError("fastapi required: pip install fastapi uvicorn")
+    except ImportError as err:
+        raise ImportError("fastapi required: pip install fastapi uvicorn") from err
 
     app = FastAPI(
         title="MST Inference API",
@@ -314,10 +314,10 @@ def create_app(predictor: CachedPredictor):
             result = predictor.predict(features=body)
             return JSONResponse(content=result)
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
             logger.error("Prediction error: %s", exc, exc_info=True)
-            raise HTTPException(status_code=500, detail="Inference failed")
+            raise HTTPException(status_code=500, detail="Inference failed") from exc
 
     @app.get("/health")
     async def health() -> JSONResponse:
@@ -389,7 +389,7 @@ if __name__ == "__main__":
 
     # Health
     h = predictor.health()
-    print(f"\n/health response:")
+    print("\n/health response:")
     print(json.dumps(h, indent=2))
 
     assert h["cache"]["cache_hit_rate"] == 0.5, "Expected 50% hit rate after 1 hit / 1 miss"
